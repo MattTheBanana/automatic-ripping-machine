@@ -117,6 +117,23 @@ def _handle_incremental_skip(job, makemkv_out_path):
     return True
 
 
+def _move_files_or_raise(transcode_out_path, final_directory, job):
+    """Fail the job without deleting source files when post-rip moves are incomplete."""
+    if move_files_post(transcode_out_path, job):
+        return
+
+    # Only remove a newly-created empty destination directory. Never remove
+    # a directory containing partially moved media or the special-feature marker.
+    try:
+        os.rmdir(final_directory)
+    except OSError:
+        pass
+    raise utils.RipperException(
+        f"One or more ripped files could not be moved to '{final_directory}'. "
+        f"Source files were kept in '{transcode_out_path}'."
+    )
+
+
 def rip_visual_media(have_dupes, job, logfile, protection):
     """
     Main ripping function for dvd and Blu-rays, movies or series
@@ -193,8 +210,8 @@ def rip_visual_media(have_dupes, job, logfile, protection):
             special_marker = os.path.join(final_directory, ".arm-special-features-only")
             utils.database_updater({'path': final_directory}, job)
 
-    # Move to final folder
-    move_files_post(transcode_out_path, job)
+    # Move to final folder before allowing source cleanup.
+    _move_files_or_raise(transcode_out_path, final_directory, job)
     # A matching movie file now exists, so future jobs should follow the normal duplicate policy.
     if not is_special_features and os.path.isfile(special_marker):
         expected_movie_file = os.path.join(job.path, utils.fix_job_title(job) + "." + job.config.DEST_EXT)
@@ -312,33 +329,65 @@ def notify_exit(job):
 
 def move_files_post(transcode_out_path, job):
     """
-    Logic for moving files post transcoding\n
-    if series move all to 1 folder\n
-    if movie check what source we got them from, for MakeMKV use skip_transcode_movie, so we can check filesize\n
-    :param transcode_out_path: This should either be the RAW_PATH from MakeMKV, /dev/srX or TRANSCODE_PATH
-    :param job: current job
-    :return: None
+    Move every selected track and report whether all required moves succeeded.
+
+    Special-feature movie discs retain their custom behavior: all selected titles
+    are placed in the movie's extras folder (or the movie folder when extras are
+    disabled). Ordinary MakeMKV movies continue to use the largest file as the
+    main feature.
     """
-    tracks = job.tracks.filter_by(ripped=True)  # .order_by(job.tracks.length.desc())
+    tracks = list(job.tracks.filter_by(ripped=True))
+    if not tracks or any(not track.filename or not track.filename.strip() for track in tracks):
+        logging.error(
+            "No complete set of ripped track filenames is available; refusing to remove source files."
+        )
+        return False
+
+    all_moved = True
     if bool(getattr(job, "special_features", False)) and str(job.video_type or "").lower() == "movie":
         for track in tracks:
-            utils.move_files(transcode_out_path, track.filename, job, False)
-        return
+            all_moved &= bool(utils.move_files(transcode_out_path, track.filename, job, False))
+        return all_moved
 
     if job.video_type == "series":
         for track in tracks:
-            utils.move_files(transcode_out_path, track.filename, job, False)
-    else:
-        for track in tracks:
-            if tracks.count() == 1:
-                utils.move_files(transcode_out_path, track.filename, job, True)
-            else:
-                # If source is MakeMKV we know the mainfeature will be wrong let skip_transcode_movie handle it
-                if track.source == "MakeMKV":
-                    skip_transcode_movie(os.listdir(transcode_out_path), job, transcode_out_path)
-                    break
-                # If HandBrake was used we can pass track.main_feature
-                utils.move_files(transcode_out_path, track.filename, job, track.main_feature)
+            all_moved &= bool(utils.move_files(transcode_out_path, track.filename, job, False))
+        return all_moved
+
+    if len(tracks) == 1:
+        return bool(utils.move_files(transcode_out_path, tracks[0].filename, job, True))
+
+    for track in tracks:
+        if track.source == "MakeMKV":
+            # When original MKVs are the requested output, every eligible title
+            # must exist before any of them is moved. Otherwise a partial movie rip
+            # could be mistaken for a complete one and the missing source cannot be retried.
+            if job.config.SKIP_TRANSCODE and not job.config.MAINFEATURE:
+                missing_files = [
+                    title.filename for title in tracks
+                    if not os.path.isfile(
+                        utils.find_matching_file(os.path.join(transcode_out_path, title.filename))
+                    )
+                ]
+                if missing_files:
+                    logging.error(
+                        "MakeMKV did not produce all selected movie titles; missing: %s",
+                        ", ".join(missing_files),
+                    )
+                    return False
+
+            # MakeMKV's main-feature flag is unreliable for multi-title movies.
+            # Restrict the list to files, not directories or unrelated path entries.
+            files = [
+                name for name in os.listdir(transcode_out_path)
+                if os.path.isfile(os.path.join(transcode_out_path, name))
+            ]
+            all_moved &= bool(skip_transcode_movie(files, job, transcode_out_path))
+            break
+        all_moved &= bool(
+            utils.move_files(transcode_out_path, track.filename, job, track.main_feature)
+        )
+    return all_moved
 
 
 def rip_with_mkv(current_job, protection=0):
@@ -369,38 +418,43 @@ def rip_with_mkv(current_job, protection=0):
 
 def skip_transcode_movie(files, job, raw_path):
     """
-    Only ran if job is a movie - find the largest file use it as mainfeature\n
-    Move everything else to extras folder\n
-    If mainfeature is enabled skip moving everything but the main file\n
-    :param files: os.listdir(RAW_PATH)
-    :param job: Current job
-    :param raw_path: RAW_PATH of ripped mkv files (mkvoutpath)
-    :return: None
+    Move the largest MakeMKV title as the main feature and route the remaining
+    titles to extras. Return False when there is nothing to move or any required
+    move fails.
     """
+    files = [
+        name for name in files
+        if os.path.isfile(os.path.join(raw_path, name))
+    ]
+    if not files:
+        logging.error("MakeMKV produced no files to organize in %s", raw_path)
+        return False
+
     logging.debug(f"Videotype: {job.video_type}")
-    # if video_type is movie, then move the biggest title to media_dir
-    # move the rest of the files to the extras' folder
-    # find largest filesize
     logging.debug("Finding largest file")
     largest_file_name = utils.find_largest_file(files, raw_path)
-    # largest_file_name should be the largest file
     logging.debug(f"Largest file is: {largest_file_name}")
-    temp_path = os.path.join(raw_path, largest_file_name)
-    if os.stat(temp_path).st_size <= 1:  # sanity check for filesize
-        logging.info(f"{raw_path} is empty or very small size. - Folder size: {os.stat(temp_path).st_size}")
-    for file in files:
-        # move main into main folder
-        # move others into extras folder
-        if file == largest_file_name:
-            # largest movie
-            utils.move_files(raw_path, file, job, True)
+    largest_file_path = os.path.join(raw_path, largest_file_name)
+    if os.stat(largest_file_path).st_size <= 1:
+        logging.error(
+            "Largest MakeMKV output is empty or too small: %s (%s bytes)",
+            largest_file_path,
+            os.stat(largest_file_path).st_size,
+        )
+        return False
+
+    all_moved = bool(utils.move_files(raw_path, largest_file_name, job, True))
+    for filename in files:
+        if filename == largest_file_name:
+            continue
+        if job.config.MAINFEATURE:
+            logging.info("MAINFEATURE IS %s - Skipping move of %s", job.config.MAINFEATURE, filename)
+            continue
+        if str(job.config.EXTRAS_SUB).lower() != "none":
+            all_moved &= bool(utils.move_files(raw_path, filename, job, False))
         else:
-            # If mainfeature is enabled - skip to the next file
-            if job.config.MAINFEATURE:
-                logging.info(f"MAINFEATURE IS {job.config.MAINFEATURE} - Skipping move of {file}")
-                continue
-            # Other/extras
-            if str(job.config.EXTRAS_SUB).lower() != "none":
-                utils.move_files(raw_path, file, job, False)
-            else:
-                logging.info(f"Not moving extra: \"{file}\" - Sub folder is not set or named incorrectly")
+            logging.info(
+                'Not moving extra: "%s" - EXTRAS_SUB is disabled; source cleanup remains configuration-controlled.',
+                filename,
+            )
+    return all_moved

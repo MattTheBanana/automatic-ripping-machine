@@ -597,25 +597,23 @@ def fix_job_title(job):  # noqa: C901
 
 def move_files(base_path, filename, job, is_main_feature=False):
     """
-    Run extra checks then move files from RAW_PATH or TRANSCODE_PATH to final media directory\n
-    :param str base_path: Path to source directory\n
-    :param str filename: name of file to be moved\n
-    :param job: instance of Job class\n
-    :param bool is_main_feature: if current is main feature move to main dir
-    :return str: Full movie path
+    Move a track from RAW_PATH or TRANSCODE_PATH into the final media directory.
+
+    Returns True only when the underlying filesystem move succeeds.
     """
     video_title = fix_job_title(job)
-    logging.debug(f"Arguments: {base_path} : {filename} : "
-                  f"{job.hasnicetitle} : {video_title} : {is_main_feature}")
-    # If filename is blank skip and return
-    if filename == "":
-        logging.info(f"{filename} is empty... Skipping")
-        return None
+    logging.debug(
+        "Arguments: %s : %s : %s : %s : %s",
+        base_path, filename, job.hasnicetitle, video_title, is_main_feature,
+    )
+    if not filename or not filename.strip():
+        logging.error("Cannot move a ripped track without a filename; keeping source files")
+        return False
 
     movie_path = job.path
-    logging.info(f"Moving {job.video_type} {filename} to {movie_path}")
-    # Special-feature discs always go with the movie, under its configured extras folder
-    # when one is configured; otherwise keep them in the movie directory itself.
+    logging.info("Moving %s %s to %s", job.video_type, filename, movie_path)
+
+    # Special-feature discs belong with their movie, not in a separate movie folder.
     if bool(getattr(job, "special_features", False)) and str(job.video_type or "").lower() == "movie":
         extras_subfolder = str(getattr(job.config, "EXTRAS_SUB", "extras") or "").strip()
         extras_path = (
@@ -624,21 +622,24 @@ def move_files(base_path, filename, job, is_main_feature=False):
             else movie_path
         )
     else:
-        # Preserve the existing routing for ordinary movie extras and series.
-        extras_path = os.path.join(movie_path, job.config.EXTRAS_SUB) if job.video_type != "series" else movie_path
+        extras_path = (
+            os.path.join(movie_path, job.config.EXTRAS_SUB)
+            if job.video_type != "series"
+            else movie_path
+        )
+
     make_dir(movie_path)
+    source_file = os.path.join(base_path, filename)
 
     if is_main_feature:
         movie_file = os.path.join(movie_path, video_title + "." + job.config.DEST_EXT)
-        logging.info(f"Track is the Main Title.  Moving '{os.path.join(base_path, filename)}' to {movie_file}")
-        move_files_main(os.path.join(base_path, filename), movie_file, movie_path)
-    else:
-        # Don't make the extra's path unless we need it
-        make_dir(extras_path)
-        logging.info(f"Moving '{os.path.join(base_path, filename)}' to {extras_path}")
-        # This also handles series - But it doesn't use the extras folder
-        move_files_main(os.path.join(base_path, filename), os.path.join(extras_path, filename), extras_path)
-    return movie_path
+        logging.info("Track is the Main Title. Moving '%s' to %s", source_file, movie_file)
+        return move_files_main(source_file, movie_file, movie_path)
+
+    make_dir(extras_path)
+    destination = os.path.join(extras_path, filename)
+    logging.info("Moving '%s' to %s", source_file, extras_path)
+    return move_files_main(source_file, destination, extras_path)
 
 
 def _calculate_filename_similarity(expected_base, actual_base):
@@ -732,22 +733,35 @@ def find_matching_file(expected_file):
 
 def move_files_main(old_file, new_file, base_path):
     """
-    The base function for moving files with logging\n
-    :param str old_file: The file to be moved - must include full path
-    :param str new_file: Final destination of file - must include full path
-    :param str base_path: The base path of the new file - used for logging
-    :return: None
-    """
-    if not os.path.isfile(new_file):
-        # Try to find the file, handling minor naming discrepancies
-        actual_old_file = find_matching_file(old_file)
+    Move a file and return True only when it reaches its destination.
 
-        try:
-            shutil.move(actual_old_file, new_file)
-        except Exception as error:
-            logging.error(f"Unable to move '{actual_old_file}' to '{base_path}' - Error: {error}")
-    else:
-        logging.info(f"File: {new_file} already exists.  Not moving.")
+    A directory, regular file, or dangling symlink at the destination is a
+    collision. Never let shutil.move silently nest a source inside a directory
+    or overwrite an existing path.
+    """
+    if os.path.lexists(new_file):
+        logging.error("Destination already exists; refusing to overwrite: %s", new_file)
+        return False
+
+    actual_old_file = find_matching_file(old_file)
+    if not os.path.isfile(actual_old_file):
+        logging.error("Source file does not exist or is not a regular file: %s", actual_old_file)
+        return False
+
+    try:
+        shutil.move(actual_old_file, new_file)
+    except Exception as error:
+        logging.error(
+            "Unable to move '%s' to '%s' - Error: %s",
+            actual_old_file, base_path, error,
+        )
+        return False
+
+    if not os.path.isfile(new_file):
+        logging.error("Move returned without creating the expected destination: %s", new_file)
+        return False
+    logging.info("Moved '%s' to '%s'", actual_old_file, new_file)
+    return True
 
 
 def move_movie_poster(final_directory, hb_out_path):
@@ -930,7 +944,15 @@ def rip_data(job):
         subprocess.check_output(cmd, shell=True).decode("utf-8")
         full_final_file = os.path.join(final_path, f"{str(job.label)}.iso")
         logging.info(f"Moving data-disc from '{incomplete_filename}' to '{full_final_file}'")
-        move_files_main(incomplete_filename, full_final_file, final_path)
+        if not move_files_main(incomplete_filename, full_final_file, final_path):
+            # The .part file is the only complete image. Keep it for recovery/retry.
+            err = (
+                f"Data image could not be moved to '{full_final_file}'. "
+                f"It was kept at '{incomplete_filename}'"
+            )
+            logging.error(err)
+            database_updater({"status": JobState.FAILURE.value, "errors": err}, job)
+            return False
         logging.info("Data rip call successful")
         success = True
     except subprocess.CalledProcessError as dd_error:
@@ -1047,7 +1069,7 @@ def put_track(job, t_no, seconds, aspect, fps, mainfeature, source, filename="",
         segment_map=segment_map,
     )
     job_track.ripped = (seconds > int(job.config.MINLENGTH))
-    database_adder(job_track)
+    return database_adder(job_track)
 
 
 def arm_setup(arm_log: Logger) -> None:
@@ -1076,63 +1098,68 @@ def arm_setup(arm_log: Logger) -> None:
 
 def database_updater(args, job, wait_time=90):
     """
-    Try to update our db for x seconds and handle it nicely if we can't
-    If args isn't a dict assume we are wanting a rollback\n
+    Update a database model with bounded retry for SQLite write contention.
 
-    :param args: This needs to be a Dict with the key being the job.method
-    you want to change and the value being
-    the new value.
-    :param job: This is the job object
-    :param int wait_time: Number of times to try(1 sec sleep between try)
-    :return: Success
+    SQLAlchemy sessions must be rolled back after a failed commit before they
+    can be reused. Reapply requested values on every attempt because rollback
+    can expire ORM attributes.
     """
     if not isinstance(args, dict):
         db.session.rollback()
         return False
-    # Loop through our args and try to set any of our job variables
-    for (key, value) in args.items():
-        setattr(job, key, value)
-        logging.debug(f"ID:{job.job_id} {key}={value}:{type(value)}")
 
-    for i in range(wait_time):  # give up after the users wait period in seconds
+    for attempt in range(wait_time):
         try:
+            for key, value in args.items():
+                setattr(job, key, value)
+                logging.debug("ID:%s %s=<redacted>:%s", job.job_id, key, type(value).__name__)
             db.session.commit()
-            logging.debug("successfully written to the database")
+            logging.debug("Successfully updated job %s in the database", job.job_id)
             return True
         except Exception as error:
-            if "locked" in str(error):
+            db.session.rollback()
+            if "locked" in str(error).lower():
+                logging.debug("Database is locked - retry %s/%s", attempt + 1, wait_time)
                 time.sleep(1)
-                logging.debug(f"database is locked - try {i}/{wait_time}")
-            else:
-                logging.debug(f"Error: {error}")
-                raise RuntimeError(str(error)) from error
-    logging.error(f"database is locked after {wait_time}s; update was not committed")
-    return False
+                continue
+            logging.error("Database update failed: %s", error, exc_info=True)
+            raise RuntimeError(str(error)) from error
+
+    message = f"Database remained locked after {wait_time}s; job update was not committed"
+    logging.error(message)
+    raise RuntimeError(message)
 
 
 def database_adder(obj_class):
     """
-    Adds model item to db\n
-    Used to stop database locked error\n
-    :param obj_class: Job/Config/Track/ etc
-    :return: True if success
+    Add a model item to the database with bounded retry for SQLite write contention.
+
+    Roll back after every failed commit so the scoped SQLAlchemy session is usable
+    for the next attempt. Exhausting the retry window is a hard failure: callers
+    must not continue a rip after silently dropping its Track or Job record.
     """
-    for i in range(90):  # give up after the users wait period in seconds
+    for attempt in range(90):
         try:
-            logging.debug(f"Trying to add {type(obj_class).__name__}")
+            logging.debug("Trying to add %s", type(obj_class).__name__)
             db.session.add(obj_class)
             db.session.commit()
-            logging.debug(f"successfully written {type(obj_class).__name__} to the database")
+            logging.debug("Successfully wrote %s to the database", type(obj_class).__name__)
             return True
         except Exception as error:
-            if "locked" in str(error):
+            db.session.rollback()
+            if "locked" in str(error).lower():
+                logging.debug(
+                    "Database is locked while adding %s - retry %s/90",
+                    type(obj_class).__name__, attempt + 1,
+                )
                 time.sleep(1)
-                logging.debug(f"database is locked - try {i}/90")
-            else:
-                logging.error(f"Error: {error}")
-                raise RuntimeError(str(error)) from error
-    logging.error(f"database is locked after 90s; {type(obj_class).__name__} was not added")
-    return False
+                continue
+            logging.error("Failed to add %s: %s", type(obj_class).__name__, error, exc_info=True)
+            raise RuntimeError(str(error)) from error
+
+    message = f"Database remained locked after 90s; {type(obj_class).__name__} was not added"
+    logging.error(message)
+    raise RuntimeError(message)
 
 
 def clean_old_jobs():

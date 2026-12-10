@@ -617,17 +617,14 @@ def makemkv_info(job, select=None, index=9999, options=None):
     info_options = ["info", "--cache=1"] + options + [f"disc:{index:d}", f"--minlength={job.config.MINLENGTH}"]
     wait_time = job.config.MANUAL_WAIT_TIME
     max_processes = cfg.arm_config["MAX_CONCURRENT_MAKEMKVINFO"]
-    job.status = JobState.VIDEO_WAITING.value
-    db.session.commit()
+    utils.database_updater({"status": JobState.VIDEO_WAITING.value}, job)
     utils.sleep_check_process("makemkvcon", max_processes, sleep=(10, wait_time, 10))
-    job.status = JobState.VIDEO_INFO.value
-    db.session.commit()
+    utils.database_updater({"status": JobState.VIDEO_INFO.value}, job)
     try:
         yield from run(info_options, select)
     finally:
         logging.info("MakeMKV info exits.")
-        job.status = JobState.VIDEO_WAITING.value
-        db.session.commit()
+        utils.database_updater({"status": JobState.VIDEO_WAITING.value}, job)
         if max_processes:
             logging.info(f"Penalty {wait_time}s")
             # makemkvcon info tends to crash makemkvcon backup|mkv
@@ -635,8 +632,7 @@ def makemkv_info(job, select=None, index=9999, options=None):
             sleep(wait_time)
         # sleep here until all processes finish (hopefully)
         utils.sleep_check_process("makemkvcon", max_processes, sleep=wait_time)
-        job.status = JobState.VIDEO_RIPPING.value
-        db.session.commit()
+        utils.database_updater({"status": JobState.VIDEO_RIPPING.value}, job)
 
 
 def get_drives(job):
@@ -728,8 +724,26 @@ def makemkv_mkv(job, rawpath):
     logging.info(f"Job running in {mode} mode")
     # Get track info form mkv rip
     get_track_info(job.drive.mdisc, job)
-    # route to ripping functions.
+    # A title count is not proof that per-title records were stored. Do not
+    # start extraction unless ARM has filenames it can later move and verify.
     tracks = list(Track.query.filter_by(job_id=job.job_id).all())
+    if not tracks:
+        reported = getattr(job, "no_of_titles", None)
+        raise utils.RipperException(
+            f"MakeMKV reported {reported if reported is not None else 'an unknown number of'} titles, "
+            "but ARM has no saved Track records for this job. Check the preceding MakeMKV metadata "
+            "and database errors; extraction was stopped."
+        )
+    missing_filenames = [
+        str(track.track_number) for track in tracks
+        if not track.filename or not track.filename.strip()
+    ]
+    if missing_filenames:
+        raise utils.RipperException(
+            "MakeMKV metadata is missing filenames for title(s): "
+            + ", ".join(missing_filenames)
+            + ". Extraction was stopped to avoid an unorganizable rip."
+        )
     if job.disctype == "bluray" and cfg.arm_config.get("SMART_DISC_ANALYSIS", True):
         for candidate_warning in analyze_title_candidates(tracks):
             left = candidate_warning["left"]
@@ -809,6 +823,22 @@ def makemkv_mkv(job, rawpath):
             inventory.record_success(track, os.path.join(rawpath, track.filename))
     else:
         process_single_tracks(job, rawpath, 'auto')
+
+    if getattr(job, "_arm_incremental_all_titles_skipped", False):
+        # Every selected title already has a verified, non-empty completed output.
+        # The caller will clean the intentionally empty temporary raw directory.
+        return
+
+    output_files = [
+        entry.path for entry in os.scandir(rawpath)
+        if entry.is_file() and entry.name.lower().endswith(".mkv") and entry.stat().st_size > 0
+    ]
+    if not output_files:
+        raise utils.RipperException(
+            f"MakeMKV finished without creating a non-empty MKV file in '{rawpath}'. "
+            "The raw output was preserved."
+        )
+    logging.info("Verified %d non-empty MakeMKV output file(s) in %s", len(output_files), rawpath)
 
 
 def makemkv(job):
@@ -1147,6 +1177,8 @@ class TrackInfoProcessor:
         self.filesize = 0
         self.playlist = ""
         self.segment_map = ""
+        self.titles_reported = 0
+        self.tracks_added = 0
 
     def process_messages(self):
         output_types = (
@@ -1163,11 +1195,24 @@ class TrackInfoProcessor:
         # Add the last track if exists
         self._add_track()
 
+        if self.titles_reported and not self.tracks_added:
+            raise utils.RipperException(
+                f"MakeMKV reported {self.titles_reported} titles, but ARM could not parse and save "
+                "any title metadata. The disc was not extracted."
+            )
+        logging.info(
+            "Parsed and persisted %s MakeMKV track records (%s titles reported by MakeMKV).",
+            self.tracks_added,
+            self.titles_reported,
+        )
+
     def _process_message(self, message):
-        if isinstance(message, CInfo):
-            self._handle_cinfo(message)
-        elif isinstance(message, (TInfo, SInfo)):
+        # TInfo and SInfo inherit from CInfo, so handle the more specific
+        # message types first or title metadata will be mistaken for disc metadata.
+        if isinstance(message, (TInfo, SInfo)):
             self._handle_track_or_stream_info(message)
+        elif isinstance(message, CInfo):
+            self._handle_cinfo(message)
         elif isinstance(message, Titles):
             self._handle_titles(message)
 
@@ -1176,8 +1221,7 @@ class TrackInfoProcessor:
             candidate = message.value.strip()
             current = str(getattr(self.job, "makemkv_disc_title", "") or "").strip()
             if not current or message.id == 2:
-                self.job.makemkv_disc_title = candidate
-                db.session.commit()
+                utils.database_updater({"makemkv_disc_title": candidate}, self.job)
 
     def _handle_track_or_stream_info(self, message):
         # Detect new track, add previous one if changed
@@ -1218,17 +1262,17 @@ class TrackInfoProcessor:
         elif message.id == TrackID.DISC_TITLE:
             candidate = message.value.strip()
             if candidate and not getattr(self.job, "makemkv_disc_title", None):
-                self.job.makemkv_disc_title = candidate
-                db.session.commit()
+                utils.database_updater({"makemkv_disc_title": candidate}, self.job)
 
     def _handle_titles(self, message):
+        self.titles_reported = message.count
         logging.info(f"Found {message.count:d} titles")
         utils.database_updater({"no_of_titles": message.count}, self.job)
 
     def _add_track(self):
         if self.track_id is None:
             return
-        utils.put_track(
+        persisted = utils.put_track(
             self.job,
             self.track_id,
             self.seconds,
@@ -1242,6 +1286,11 @@ class TrackInfoProcessor:
             self.playlist,
             self.segment_map,
         )
+        if not persisted:
+            raise utils.RipperException(
+                f"Could not persist MakeMKV metadata for title #{self.track_id}; extraction was stopped."
+            )
+        self.tracks_added += 1
         # Reset track info after adding if needed
         self.seconds = 0
         self.aspect = ""
