@@ -230,6 +230,7 @@ def test_make_mkv_movie_with_empty_output_fails_cleanly(series_job):
 
     assert arm_ripper.move_files_post(str(raw_dir), job) is False
 
+
 def test_make_mkv_movie_with_missing_title_keeps_all_raw_files(series_job):
     job, raw_dir, _final_dir = series_job
     job.video_type = "movie"
