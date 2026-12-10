@@ -106,6 +106,7 @@ jobs:
           test/unittest/test_ui_security.py \
           test/unittest/test_config_yaml_serialization.py \
           test/unittest/test_ripper_move_failure.py \
-          test/unittest/test_makemkv_metadata_persistence.py
+          test/unittest/test_makemkv_metadata_persistence.py \
+          test/unittest/test_runui_host.py
     - name: Run A.R.M ui
       run: timeout 1 python ./arm/runui.py || code=$?; if [[ $code -ne 124 && $code -ne 0 ]]; then exit $code; fi

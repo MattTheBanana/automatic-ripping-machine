@@ -56,10 +56,16 @@ def is_docker():
 
 
 def get_host():
+    """Return the address Waitress should bind to for the current deployment."""
+    # In containers, bind every interface. Binding only the container's detected
+    # IP makes in-container health checks against 127.0.0.1 fail even though the
+    # application is reachable through its published container address.
+    if is_docker():
+        return "0.0.0.0"
+
     host = cfg.arm_config['WEBSERVER_IP']
-    # Check if auto ip address 'x.x.x.x' or if inside docker - set internal ip from host and use WEBSERVER_IP for notify
-    if host == 'x.x.x.x' or is_docker():
-        # autodetect host IP address
+    if host == 'x.x.x.x':
+        # On a host install, keep the existing automatic interface selection.
         from netifaces import interfaces, ifaddresses, AF_INET
         ip_list = []
         for interface in interfaces():
