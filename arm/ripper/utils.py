@@ -1112,7 +1112,7 @@ def database_updater(args, job, wait_time=90):
         try:
             for key, value in args.items():
                 setattr(job, key, value)
-                logging.debug("ID:%s %s=%s:%s", job.job_id, key, value, type(value))
+                logging.debug("ID:%s %s=<redacted>:%s", job.job_id, key, type(value).__name__)
             db.session.commit()
             logging.debug("Successfully updated job %s in the database", job.job_id)
             return True
