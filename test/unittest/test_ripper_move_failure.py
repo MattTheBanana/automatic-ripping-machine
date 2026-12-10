@@ -224,3 +224,14 @@ def test_make_mkv_movie_with_empty_output_fails_cleanly(series_job):
     (raw_dir / "title_t00.mkv").unlink()
 
     assert arm_ripper.move_files_post(str(raw_dir), job) is False
+
+def test_make_mkv_movie_with_missing_title_keeps_all_raw_files(series_job):
+    job, raw_dir, _final_dir = series_job
+    job.video_type = "movie"
+    job.tracks[0].source = "MakeMKV"
+    job.tracks.append(
+        SimpleNamespace(filename="bonus.mkv", source="MakeMKV", main_feature=False, ripped=True)
+    )
+
+    assert arm_ripper.move_files_post(str(raw_dir), job) is False
+    assert (raw_dir / "title_t00.mkv").read_bytes() == b"ripped title"

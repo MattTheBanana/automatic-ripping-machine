@@ -353,6 +353,23 @@ def move_files_post(transcode_out_path, job):
 
     for track in tracks:
         if track.source == "MakeMKV":
+            # When original MKVs are the requested output, every eligible title
+            # must exist before any of them is moved. Otherwise a partial movie rip
+            # could be mistaken for a complete one and the missing source cannot be retried.
+            if job.config.SKIP_TRANSCODE and not job.config.MAINFEATURE:
+                missing_files = [
+                    title.filename for title in tracks
+                    if not os.path.isfile(
+                        utils.find_matching_file(os.path.join(transcode_out_path, title.filename))
+                    )
+                ]
+                if missing_files:
+                    logging.error(
+                        "MakeMKV did not produce all selected movie titles; missing: %s",
+                        ", ".join(missing_files),
+                    )
+                    return False
+
             # MakeMKV's main-feature flag is unreliable for multi-title movies.
             # Restrict the list to files, not directories or unrelated path entries.
             files = [
