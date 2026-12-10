@@ -824,6 +824,11 @@ def makemkv_mkv(job, rawpath):
     else:
         process_single_tracks(job, rawpath, 'auto')
 
+    if getattr(job, "_arm_incremental_all_titles_skipped", False):
+        # Every selected title already has a verified, non-empty completed output.
+        # The caller will clean the intentionally empty temporary raw directory.
+        return
+
     output_files = [
         entry.path for entry in os.scandir(rawpath)
         if entry.is_file() and entry.name.lower().endswith(".mkv") and entry.stat().st_size > 0

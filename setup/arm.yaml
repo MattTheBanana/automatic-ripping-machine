@@ -91,7 +91,7 @@ MAX_CONCURRENT_TRANSCODES: 0
 # uses the time set in MANUAL_WAIT_TIME after each call to makemkv info to
 # allow pending info processes to pick up a free slot.
 # Set to 0 to disable
-MAX_CONCURRENT_MAKEMKVINFO: 1
+MAX_CONCURRENT_MAKEMKVINFO: 0
 
 # Additional parameters for dd. e.g. "conv=noerror,sync" for ignoring read errors
 # "status=progress" to log progress
