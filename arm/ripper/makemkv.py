@@ -1207,10 +1207,12 @@ class TrackInfoProcessor:
         )
 
     def _process_message(self, message):
-        if isinstance(message, CInfo):
-            self._handle_cinfo(message)
-        elif isinstance(message, (TInfo, SInfo)):
+        # TInfo and SInfo inherit from CInfo, so handle the more specific
+        # message types first or title metadata will be mistaken for disc metadata.
+        if isinstance(message, (TInfo, SInfo)):
             self._handle_track_or_stream_info(message)
+        elif isinstance(message, CInfo):
+            self._handle_cinfo(message)
         elif isinstance(message, Titles):
             self._handle_titles(message)
 

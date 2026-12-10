@@ -47,6 +47,7 @@ def series_job(tmp_path, monkeypatch):
         filename="title_t00.mkv", source="MakeMKV", main_feature=False, ripped=True,
     )
     job = SimpleNamespace(
+        job_id=101,
         config=config,
         video_type="series",
         title="Show",
