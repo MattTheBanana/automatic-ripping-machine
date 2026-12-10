@@ -235,3 +235,42 @@ def test_make_mkv_movie_with_missing_title_keeps_all_raw_files(series_job):
 
     assert arm_ripper.move_files_post(str(raw_dir), job) is False
     assert (raw_dir / "title_t00.mkv").read_bytes() == b"ripped title"
+
+
+@pytest.fixture
+def data_job(tmp_path, monkeypatch):
+    """A data disc whose dd command writes a temporary image."""
+    config = SimpleNamespace(
+        RAW_PATH=str(tmp_path / "raw"),
+        COMPLETED_PATH=str(tmp_path / "completed"),
+        LOGPATH=str(tmp_path),
+    )
+    job = SimpleNamespace(
+        label="DATA",
+        video_type="unknown",
+        devpath="/dev/sr0",
+        logfile="job.log",
+        config=config,
+        status="active",
+        errors=None,
+    )
+    monkeypatch.setitem(cfg.arm_config, "DATA_RIP_PARAMETERS", "")
+
+    def fake_dd(command, shell):
+        output = command.split('of="', 1)[1].split('"', 1)[0]
+        with open(output, "wb") as image:
+            image.write(b"complete disc image")
+        return b""
+
+    monkeypatch.setattr(utils.subprocess, "check_output", fake_dd)
+    monkeypatch.setattr(utils, "database_updater", _set_attrs)
+    return job, tmp_path / "raw" / "DATA"
+
+
+def test_data_disc_move_failure_preserves_part_image(data_job, monkeypatch):
+    job, raw_dir = data_job
+    monkeypatch.setattr(utils, "move_files_main", lambda *_args: False)
+
+    assert utils.rip_data(job) is False
+    assert (raw_dir / "DATA.part").read_bytes() == b"complete disc image"
+    assert job.status == "fail"

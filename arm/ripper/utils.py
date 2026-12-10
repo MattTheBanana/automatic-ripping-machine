@@ -944,7 +944,15 @@ def rip_data(job):
         subprocess.check_output(cmd, shell=True).decode("utf-8")
         full_final_file = os.path.join(final_path, f"{str(job.label)}.iso")
         logging.info(f"Moving data-disc from '{incomplete_filename}' to '{full_final_file}'")
-        move_files_main(incomplete_filename, full_final_file, final_path)
+        if not move_files_main(incomplete_filename, full_final_file, final_path):
+            # The .part file is the only complete image. Keep it for recovery/retry.
+            err = (
+                f"Data image could not be moved to '{full_final_file}'. "
+                f"It was kept at '{incomplete_filename}'"
+            )
+            logging.error(err)
+            database_updater({"status": JobState.FAILURE.value, "errors": err}, job)
+            return False
         logging.info("Data rip call successful")
         success = True
     except subprocess.CalledProcessError as dd_error:

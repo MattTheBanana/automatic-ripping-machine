@@ -1270,7 +1270,7 @@ class TrackInfoProcessor:
     def _add_track(self):
         if self.track_id is None:
             return
-        utils.put_track(
+        persisted = utils.put_track(
             self.job,
             self.track_id,
             self.seconds,
@@ -1284,6 +1284,10 @@ class TrackInfoProcessor:
             self.playlist,
             self.segment_map,
         )
+        if not persisted:
+            raise utils.RipperException(
+                f"Could not persist MakeMKV metadata for title #{self.track_id}; extraction was stopped."
+            )
         self.tracks_added += 1
         # Reset track info after adding if needed
         self.seconds = 0
