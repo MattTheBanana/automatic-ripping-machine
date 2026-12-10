@@ -73,5 +73,11 @@ RUN ln -sv /opt/arm/setup/51-docker-arm.rules /lib/udev/rules.d/
 # Allow git to be managed from the /opt/arm folders
 RUN git config --global --add safe.directory /opt/arm
 
+# Override the dependency image healthcheck: ARM is ready when its web UI
+# responds. Optional ripper tools are validated when their features are used.
+# A short interval lets TrueNAS finish deployment promptly after UI startup.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD curl --fail --silent --show-error --max-time 4 http://127.0.0.1:8080/ >/dev/null || exit 1
+
 CMD ["/sbin/my_init"]
 WORKDIR /home/arm
