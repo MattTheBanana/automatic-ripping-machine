@@ -117,6 +117,23 @@ def _handle_incremental_skip(job, makemkv_out_path):
     return True
 
 
+def _move_files_or_raise(transcode_out_path, final_directory, job):
+    """Fail the job without deleting source files when post-rip moves are incomplete."""
+    if move_files_post(transcode_out_path, job):
+        return
+
+    # Only remove a newly-created empty destination directory. Never remove
+    # a directory containing partially moved media or the special-feature marker.
+    try:
+        os.rmdir(final_directory)
+    except OSError:
+        pass
+    raise utils.RipperException(
+        f"One or more ripped files could not be moved to '{final_directory}'. "
+        f"Source files were kept in '{transcode_out_path}'."
+    )
+
+
 def rip_visual_media(have_dupes, job, logfile, protection):
     """
     Main ripping function for dvd and Blu-rays, movies or series
@@ -193,19 +210,8 @@ def rip_visual_media(have_dupes, job, logfile, protection):
             special_marker = os.path.join(final_directory, ".arm-special-features-only")
             utils.database_updater({'path': final_directory}, job)
 
-    # Move to final folder. Never clean up the source unless every required move succeeded.
-    all_moved = move_files_post(transcode_out_path, job)
-    if not all_moved:
-        # Avoid leaving an empty completed folder after a metadata or move failure.
-        # rmdir only removes an actually empty directory; partially moved output is preserved.
-        try:
-            os.rmdir(final_directory)
-        except OSError:
-            pass
-        raise utils.RipperException(
-            f"One or more ripped files could not be moved to '{final_directory}'. "
-            f"Source files were kept in '{transcode_out_path}'."
-        )
+    # Move to final folder before allowing source cleanup.
+    _move_files_or_raise(transcode_out_path, final_directory, job)
     # A matching movie file now exists, so future jobs should follow the normal duplicate policy.
     if not is_special_features and os.path.isfile(special_marker):
         expected_movie_file = os.path.join(job.path, utils.fix_job_title(job) + "." + job.config.DEST_EXT)
@@ -452,4 +458,3 @@ def skip_transcode_movie(files, job, raw_path):
                 filename,
             )
     return all_moved
-

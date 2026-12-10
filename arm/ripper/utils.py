@@ -1162,31 +1162,6 @@ def database_adder(obj_class):
     raise RuntimeError(message)
 
 
-def database_adder(obj_class):
-    """
-    Adds model item to db\n
-    Used to stop database locked error\n
-    :param obj_class: Job/Config/Track/ etc
-    :return: True if success
-    """
-    for i in range(90):  # give up after the users wait period in seconds
-        try:
-            logging.debug(f"Trying to add {type(obj_class).__name__}")
-            db.session.add(obj_class)
-            db.session.commit()
-            logging.debug(f"successfully written {type(obj_class).__name__} to the database")
-            return True
-        except Exception as error:
-            if "locked" in str(error):
-                time.sleep(1)
-                logging.debug(f"database is locked - try {i}/90")
-            else:
-                logging.error(f"Error: {error}")
-                raise RuntimeError(str(error)) from error
-    logging.error(f"database is locked after 90s; {type(obj_class).__name__} was not added")
-    return False
-
-
 def clean_old_jobs():
     """
     Check for running jobs - Update failed jobs that are no longer running\n
