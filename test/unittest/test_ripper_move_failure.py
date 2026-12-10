@@ -108,7 +108,12 @@ def test_destination_entry_collision_keeps_raw(series_job, kind):
         arm_ripper.rip_visual_media(False, job, "job.log", 0)
 
     assert (raw_dir / "title_t00.mkv").read_bytes() == b"ripped title"
-    assert destination.exists() is False if kind == "dangling_symlink" else destination.is_dir()
+    if kind == "directory":
+        assert destination.is_dir()
+        assert list(destination.iterdir()) == []
+    else:
+        assert destination.is_symlink()
+        assert not destination.exists()
 
 
 @pytest.mark.parametrize("video_type", ["series", "movie"])
