@@ -16,6 +16,7 @@ def test_track_info_processor_persists_parsed_titles(monkeypatch):
     )
     persisted = []
     monkeypatch.setattr(utils, "put_track", lambda *args: persisted.append(args) or True)
+    monkeypatch.setattr(utils, "database_updater", lambda values, target: (target.__dict__.update(values) or True))
     messages = [
         makemkv.Titles(1),
         makemkv.TInfo(makemkv.TrackID.FILENAME, 0, "episode-01.mkv", 0),
@@ -43,6 +44,7 @@ def test_track_info_processor_rejects_title_count_without_track_metadata(monkeyp
         makemkv, "makemkv_info",
         lambda *_args, **_kwargs: iter([makemkv.Titles(21)]),
     )
+    monkeypatch.setattr(utils, "database_updater", lambda values, target: (target.__dict__.update(values) or True))
 
     processor = makemkv.TrackInfoProcessor(job, 0)
     with pytest.raises(utils.RipperException, match="could not parse and save"):

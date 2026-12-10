@@ -617,17 +617,14 @@ def makemkv_info(job, select=None, index=9999, options=None):
     info_options = ["info", "--cache=1"] + options + [f"disc:{index:d}", f"--minlength={job.config.MINLENGTH}"]
     wait_time = job.config.MANUAL_WAIT_TIME
     max_processes = cfg.arm_config["MAX_CONCURRENT_MAKEMKVINFO"]
-    job.status = JobState.VIDEO_WAITING.value
-    db.session.commit()
+    utils.database_updater({"status": JobState.VIDEO_WAITING.value}, job)
     utils.sleep_check_process("makemkvcon", max_processes, sleep=(10, wait_time, 10))
-    job.status = JobState.VIDEO_INFO.value
-    db.session.commit()
+    utils.database_updater({"status": JobState.VIDEO_INFO.value}, job)
     try:
         yield from run(info_options, select)
     finally:
         logging.info("MakeMKV info exits.")
-        job.status = JobState.VIDEO_WAITING.value
-        db.session.commit()
+        utils.database_updater({"status": JobState.VIDEO_WAITING.value}, job)
         if max_processes:
             logging.info(f"Penalty {wait_time}s")
             # makemkvcon info tends to crash makemkvcon backup|mkv
@@ -635,8 +632,7 @@ def makemkv_info(job, select=None, index=9999, options=None):
             sleep(wait_time)
         # sleep here until all processes finish (hopefully)
         utils.sleep_check_process("makemkvcon", max_processes, sleep=wait_time)
-        job.status = JobState.VIDEO_RIPPING.value
-        db.session.commit()
+        utils.database_updater({"status": JobState.VIDEO_RIPPING.value}, job)
 
 
 def get_drives(job):
@@ -1218,8 +1214,7 @@ class TrackInfoProcessor:
             candidate = message.value.strip()
             current = str(getattr(self.job, "makemkv_disc_title", "") or "").strip()
             if not current or message.id == 2:
-                self.job.makemkv_disc_title = candidate
-                db.session.commit()
+                utils.database_updater({"makemkv_disc_title": candidate}, self.job)
 
     def _handle_track_or_stream_info(self, message):
         # Detect new track, add previous one if changed
@@ -1260,8 +1255,7 @@ class TrackInfoProcessor:
         elif message.id == TrackID.DISC_TITLE:
             candidate = message.value.strip()
             if candidate and not getattr(self.job, "makemkv_disc_title", None):
-                self.job.makemkv_disc_title = candidate
-                db.session.commit()
+                utils.database_updater({"makemkv_disc_title": candidate}, self.job)
 
     def _handle_titles(self, message):
         self.titles_reported = message.count
