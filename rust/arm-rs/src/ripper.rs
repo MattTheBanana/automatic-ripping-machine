@@ -238,10 +238,9 @@ impl RipService {
                 } else {
                     "failed"
                 };
-                let detail = reason.as_deref().unwrap_or_else(|| {
-                    // This static fallback avoids retaining a large or sensitive command output.
-                    "external ripper command failed or was cancelled"
-                });
+                let detail = reason
+                    .as_deref()
+                    .unwrap_or("external ripper command failed or was cancelled");
                 self.store
                     .update_status(job_id, status, Some(detail))
                     .await?;

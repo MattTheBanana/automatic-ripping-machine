@@ -42,34 +42,34 @@ fn range_regex() -> &'static Regex {
 /// Normalize them before applying word-boundary-aware expressions.
 pub fn parse_disc_label(label: &str) -> DiscMetadata {
     let normalized = label.replace('_', " ");
-    let mut metadata = DiscMetadata::default();
 
-    metadata.season = season_regex()
+    let season = season_regex()
         .captures(&normalized)
         .and_then(|captures| captures.get(1))
         .and_then(|value| value.as_str().parse().ok())
         .filter(|value| *value > 0 && *value <= 99);
 
-    metadata.disc = disc_regex()
+    let disc = disc_regex()
         .captures(&normalized)
         .and_then(|captures| captures.get(1))
         .and_then(|value| value.as_str().parse().ok())
         .filter(|value| *value > 0 && *value <= 99);
 
-    if let Some(captures) = range_regex().captures(&normalized) {
-        metadata.episode_start = captures.get(1).and_then(|m| m.as_str().parse().ok());
-        metadata.episode_end = captures.get(2).and_then(|m| m.as_str().parse().ok());
-        if metadata
-            .episode_start
-            .zip(metadata.episode_end)
-            .is_some_and(|(start, end)| end < start)
-        {
-            metadata.episode_start = None;
-            metadata.episode_end = None;
-        }
+    let (episode_start, episode_end) = range_regex()
+        .captures(&normalized)
+        .and_then(|captures| {
+            let start = captures.get(1)?.as_str().parse::<u32>().ok()?;
+            let end = captures.get(2)?.as_str().parse::<u32>().ok()?;
+            (end >= start).then_some((Some(start), Some(end)))
+        })
+        .unwrap_or((None, None));
+
+    DiscMetadata {
+        season,
+        disc,
+        episode_start,
+        episode_end,
     }
-
-    metadata
 }
 
 /// Make a single safe path component without invoking a shell or accepting separators.
