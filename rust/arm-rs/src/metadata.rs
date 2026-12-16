@@ -16,7 +16,7 @@ pub struct DiscMetadata {
 fn season_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
     REGEX.get_or_init(|| {
-        Regex::new(r"(?i)\bS(?:eason)?\s*0*(\d{1,2})\b").expect("valid season regex")
+        Regex::new(r"(?i)\bS(?:eason)?\s*0*(\d{1,2})(?=\b|E)").expect("valid season regex")
     })
 }
 
