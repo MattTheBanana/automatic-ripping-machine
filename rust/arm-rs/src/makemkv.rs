@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn parses_metadata_values_that_contain_commas() {
-        let parsed = parse_line(r#"CINFO:1,6209,"Blu-ray, Director's Cut""#)
-            .expect("disc metadata");
+        let parsed =
+            parse_line(r#"CINFO:1,6209,"Blu-ray, Director's Cut""#).expect("disc metadata");
         assert_eq!(
             parsed,
             RobotMessage::DiscInfo(DiscInfo {
