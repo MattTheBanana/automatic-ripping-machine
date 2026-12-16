@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARM Rust Preview</title>
+  <style>
+    body { font: 16px system-ui, sans-serif; margin: 2rem auto; max-width: 960px; padding: 0 1rem; color: #20242a; }
+    h1 { margin-bottom: .25rem; }
+    .muted { color: #626b75; }
+    section { margin: 2rem 0; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border-bottom: 1px solid #d9dee5; padding: .6rem; text-align: left; }
+    code { background: #f1f3f5; padding: .15rem .3rem; }
+    #health { font-weight: 600; }
+  </style>
+</head>
+<body>
+  <h1>Automatic Ripping Machine — Rust preview</h1>
+  <p class="muted">Read-only migration preview. The Python ARM interface remains the production interface.</p>
+  <p>Service: <span id="health">checking…</span></p>
+  <section>
+    <h2>Optical drives</h2>
+    <table>
+      <thead><tr><th>Device</th><th>Tray</th><th>Disc type</th><th>Label</th></tr></thead>
+      <tbody id="drives"><tr><td colspan="4">Loading…</td></tr></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Rust worker jobs</h2>
+    <p class="muted">Only jobs started by the experimental Rust worker appear here. Legacy Python jobs are not modified.</p>
+    <table>
+      <thead><tr><th>ID</th><th>Device</th><th>Type</th><th>Status</th><th>Output</th></tr></thead>
+      <tbody id="jobs"><tr><td colspan="5">Loading…</td></tr></tbody>
+    </table>
+  </section>
+  <script>
+    async function loadJson(path) {
+      const response = await fetch(path);
+      if (!response.ok) throw new Error(response.status + " " + response.statusText);
+      return response.json();
+    }
+    function cell(row, value) {
+      const td = document.createElement("td");
+      td.textContent = value == null ? "—" : String(value);
+      row.appendChild(td);
+    }
+    async function refresh() {
+      try {
+        const health = await loadJson("/health");
+        document.getElementById("health").textContent = health.status + " · " + health.version;
+      } catch (error) {
+        document.getElementById("health").textContent = "Unavailable: " + error.message;
+      }
+      try {
+        const drives = await loadJson("/api/v1/drives");
+        const body = document.getElementById("drives");
+        body.replaceChildren();
+        for (const drive of drives) {
+          const row = document.createElement("tr");
+          cell(row, drive.device);
+          cell(row, drive.tray);
+          cell(row, drive.disc_kind);
+          cell(row, drive.label);
+          body.appendChild(row);
+        }
+        if (!drives.length) body.textContent = "No /dev/srN drives found.";
+      } catch (error) {
+        document.getElementById("drives").textContent = error.message;
+      }
+      try {
+        const jobs = await loadJson("/api/v1/jobs");
+        const body = document.getElementById("jobs");
+        body.replaceChildren();
+        for (const job of jobs) {
+          const row = document.createElement("tr");
+          cell(row, job.id);
+          cell(row, job.device);
+          cell(row, job.disc_type);
+          cell(row, job.status);
+          cell(row, job.output_dir);
+          body.appendChild(row);
+        }
+        if (!jobs.length) body.textContent = "No Rust jobs yet.";
+      } catch (error) {
+        document.getElementById("jobs").textContent = error.message;
+      }
+    }
+    refresh();
+    window.setInterval(refresh, 5000);
+  </script>
+</body>
+</html>

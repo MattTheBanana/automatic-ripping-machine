@@ -1,0 +1,211 @@
+# HANDOVER — Rust rewrite of Automatic Ripping Machine
+
+Date: 2026-12-16
+Repository: MattTheBanana/automatic-ripping-machine
+Branch: rewrite/rust-arm
+Base: main (after tray-cancellation fix PR #28)
+Status: experimental foundation; not production-ready and not a feature-complete replacement.
+
+## Goal
+
+Create a safe, maintainable Rust rewrite of the complete Automatic Ripping Machine (ARM),
+replacing the Python Flask/SQLAlchemy application and Python ripper orchestration over time.
+The migration must preserve ARM's optical-drive workflows, data model, configuration,
+metadata behavior, notifications, web UI, multi-drive concurrency, transcoding, and existing
+TrueNAS/Docker installation experience.
+
+The Python app remains the production implementation. Do not remove or change its entrypoints,
+database schema, Docker runtime, or published image while this branch is being developed.
+
+## What was inspected
+
+The current Python app is larger than just the ripper. Important surfaces include:
+
+- `arm/ripper/main.py`, `arm/ripper/arm_ripper.py`, `makemkv.py`, `handbrake.py`,
+  `ffmpeg.py`, `music_brainz.py`, `identify.py`, `disc_analysis.py`,
+  `track_selection.py`, and `utils.py`.
+- `arm/models/job.py`, `system_drives.py`, `config.py`, `track.py`,
+  `notifications.py`, `user.py`, `ui_settings.py`, plus Alembic migrations.
+- Flask pages and APIs in `arm/ui/` and `arm/api/`, including auth/CSRF, settings,
+  drive inventory, logs, history, job controls, notifications, and title/track editing.
+- `setup/arm.yaml`, ABCDE/Apprise config, external tool binaries, runit/udev scripts,
+  Docker build and publish workflows.
+- Fork-specific behavior documented in `HANDOVER.md` and `README.md`: TrueNAS custom
+  image publishing, Jellyfin media identifiers, conservative disc-label parsing, metadata
+  providers, manual TV episode mapping, special features/double features, Gmail OAuth and
+  SMTP notification channels.
+
+## What has been implemented in this branch
+
+New isolated crate: `rust/arm-rs`.
+
+1. Configuration reader:
+   - Reads `ARM_CONFIG_FILE`, the standard `/etc/arm/config/arm.yaml`, or local
+     `arm.yaml` / `setup/arm.yaml` development defaults.
+   - Deserializes the existing uppercase ARM YAML keys that are currently needed.
+   - Ignores unknown legacy keys so the Rust port can expand incrementally.
+   - Has conservative built-in defaults. It does not print config secrets.
+
+2. Linux optical-drive discovery:
+   - Enumerates `/dev/srN` nodes, including container-passed device nodes.
+   - Reads tray state using Linux `CDROM_DRIVE_STATUS` ioctl.
+   - Reads udev properties with `udevadm info` and classifies loaded media as
+     Blu-ray, DVD, audio CD, or data.
+   - Exposes explicit eject using `eject --cdrom --scsi`; it never toggles a tray.
+
+3. Process execution:
+   - Uses argument arrays, never a shell.
+   - Creates a Unix process group and sends termination to the process group on
+     cancellation, then escalates to SIGKILL after a grace period.
+   - Streams stdout/stderr into tracing logs.
+   - Supports a cancellation token.
+
+4. Raw extraction vertical slice:
+   - Builds dry-run plans for MakeMKV, abcde, and dd.
+   - Actual extraction is gated twice: caller passes `--execute` and environment
+     `ARM_RS_ENABLE_RIPPING=true`.
+   - Checks drive readiness and polls for tray-open cancellation while the process runs.
+   - Records isolated Rust jobs/events in `arm_rs_jobs` and `arm_rs_job_events`
+     tables in the existing SQLite file. WAL and a 30-second busy timeout are enabled.
+   - Keeps successful raw output; status is `raw_ripped`. No transcoding, final naming,
+     final move, or destructive raw cleanup is run yet.
+
+5. Read-only HTTP preview:
+   - Axum service with `/`, `/health`, `/api/v1/drives`, and `/api/v1/jobs`.
+   - A minimal polling dashboard shows device state and Rust job rows.
+   - The existing Python Flask UI remains untouched and is still authoritative.
+
+6. Metadata starter:
+   - Includes basic season/disc/episode-range parsing and safe path-component sanitization.
+   - This is not full parity with `arm/media_metadata.py`.
+
+7. Tests and automation:
+   - Unit tests cover config deserialization/defaults, Linux tray status mapping,
+     optical device path filtering, disc-label parsing, safe path sanitization,
+     rip-plan argument composition, and isolated SQLite job persistence.
+   - `.github/workflows/rust-rewrite.yml` checks formatting, tests, and Clippy for this branch.
+
+## What is still required — do not call the rewrite complete
+
+### P0 — Build and validate the foundation
+
+- Run the Rust CI workflow and fix compile, formatting, lint, and unit-test failures.
+- Build on the actual target container/base image and verify required glibc/OpenSSL/CA
+  assumptions and architecture support.
+- Exercise the ioctl against passed-through optical hardware; test open/closed/no-disc,
+  read errors, device removal, and shutdown during each external tool.
+- Validate MakeMKV command options/methods against the installed MakeMKV version.
+- Review process-group cancellation, zombie handling, watchdog races, and eject rules.
+- Add integration tests using fake executables and temporary directories.
+
+### P1 — Complete the ripping engine
+
+- Port MakeMKV robot output parser (DRV/CINFO/TINFO/SINFO/PRGV/PRGC/PRGT/MSG),
+  disc inventory, title metadata, stream/track selection, playlist/segment maps,
+  incremental ripping, duplicate checks, special features, double features, and
+  MakeMKV concurrency limits.
+- Implement full DVD/Blu-ray workflows, including MakeMKV mkv/backup/backup_dvd,
+  direct HandBrake paths, 99-track protection handling, DVD/Blu-ray title policies,
+  per-title retries and progress persistence.
+- Implement complete HandBrake and FFmpeg transcoding, preset/argument handling,
+  hardware encoder support, subtitle/audio language selection, chapters, output
+  verification, main-feature decisions, and concurrent transcode queue.
+- Finish audio-CD identification/ripping through MusicBrainz/FreeDB and album artwork.
+- Finish data-disc ISO creation, retries, error policy and verification.
+- Port output naming, metadata provider lookup (OMDb/TMDB), Jellyfin folder/file IDs,
+  posters, disc-label mapping, season/episode/manual overrides, extras and double-feature
+  directory handling.
+- Add robust output move/copy validation, permissions/ownership, Emby/Jellyfin refresh,
+  raw cleanup policies, and crash recovery.
+
+### P1 — Preserve the data model and perform safe migration
+
+- Create a schema inventory from all current Alembic revisions and SQLAlchemy models.
+- Design versioned Rust migrations and a compatibility adapter for existing ARM DBs.
+- Do not write to or rename legacy `job`, `track`, `config`, `systemdrives`,
+  `notifications`, `users`, or UI settings tables until a migration and rollback
+  plan has been reviewed.
+- Define a migration/import tool that backs up the SQLite database first, verifies
+  row counts/references, supports rollback, and can run in a read-only audit mode.
+- Implement full jobs/tracks/config/drives/notifications/users/settings/history schemas,
+  foreign keys, indexes, status compatibility and Alembic-to-Rust version mapping.
+- Support reading existing historical Python jobs in the Rust UI.
+
+### P1 — Replace the web UI and APIs
+
+- Inventory every Flask route, JSON route, response shape and browser-side caller.
+- Port all REST/AJAX endpoints with contract tests and authentication/authorization.
+- Port login, password update, CSRF protection, user/session management, settings,
+  drive configuration and inventory editing.
+- Port jobs, job detail, title search/selection, metadata controls, TV season/episode
+  ranges, special-feature controls, history, logs, notifications, database tools,
+  system information and send-movies UI.
+- Port all settings schemas/comments, secret redaction, secret preservation, validation,
+  and config write/atomic replacement behavior.
+- Add equivalent responsive UI, localization, pagination, log streaming and polling.
+- The current Rust HTTP service is read-only and has no authentication; do not expose it
+  outside a trusted test network until auth is implemented.
+
+### P1 — Notifications and metadata integrations
+
+- Implement Apprise-equivalent notification fan-out, user categories/preferences, webhook
+  retry policy, script hooks and notification persistence.
+- Port SMTP STARTTLS/SSL and Gmail OAuth refresh-token flow securely. Add secret storage,
+  rotation, redaction and offline tests.
+- Port OMDb/TMDB lookup, provider fallback, MusicBrainz/FreeDB, poster retrieval, Emby
+  refresh and all retry/rate-limit/cache behavior.
+
+### P2 — Packaging and operations
+
+- Create a separate Rust container target and runit/systemd services without replacing
+  the Python image.
+- Add udev event ingestion/monitoring and duplicate-event suppression.
+- Preserve TrueNAS custom-app paths, mounts, device mappings, IDs/permissions, healthcheck,
+  image tags, GHCR publish workflow and update/recovery behavior.
+- Add ARM_RUST mode/feature flags and a documented dual-run/rollback procedure.
+- Port installation/update scripts, diagnostics, log retention, metrics and backup restore.
+- Benchmark identical workloads on the same machine and drives before claiming a speedup.
+
+## How to build and run the preview
+
+From repository root, with a current stable Rust toolchain:
+
+```sh
+cargo fmt --manifest-path rust/arm-rs/Cargo.toml
+cargo test --manifest-path rust/arm-rs/Cargo.toml
+cargo clippy --manifest-path rust/arm-rs/Cargo.toml --all-targets
+cargo run --manifest-path rust/arm-rs/Cargo.toml -- scan
+cargo run --manifest-path rust/arm-rs/Cargo.toml -- serve
+```
+
+Dry-run is the default:
+
+```sh
+cargo run --manifest-path rust/arm-rs/Cargo.toml -- rip --device /dev/sr0
+```
+
+To permit an actual raw extraction in an isolated test environment:
+
+```sh
+ARM_RS_ENABLE_RIPPING=true cargo run --manifest-path rust/arm-rs/Cargo.toml -- rip --device /dev/sr0 --execute
+```
+
+Only test with media that may safely be read and an output path with sufficient free space.
+The worker preserves raw outputs and does not transcode, move, or delete them.
+
+## Handover instructions for the next agent
+
+1. Read this file first, then `rust/arm-rs/README.md` and the repository-level
+   `HANDOVER.md`.
+2. Check the latest commit and CI results on `rewrite/rust-arm` before editing.
+3. Keep this Rust work isolated. Never merge it into `main` or replace Python ARM
+   until functional parity, data migration and rollback are proven.
+4. Fix all current CI failures before expanding surface area.
+5. Prefer small, testable Rust modules; add fixture-driven tests and fake process
+   executables. Never require a physical optical drive in ordinary CI.
+6. When porting legacy behavior, preserve the user's existing YAML keys and established
+   workflow semantics. Record intentional behavior changes here.
+7. Update this handover at every meaningful milestone with commit hashes, CI results,
+   hardware coverage and remaining work.
+8. Do not report ripping as complete until the raw output, transcode/output verification,
+   final destination move, DB state, notification and eject/failure paths all succeed.
