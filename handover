@@ -6,6 +6,17 @@ Branch: rewrite/rust-arm
 Base: main (after tray-cancellation fix PR #28)
 Status: experimental foundation; not production-ready and not a feature-complete replacement.
 
+## Latest verified checkpoint
+
+- Rust implementation commit tested: `ac836c0feffc72f423f2aabfab14025e7d7449eb`.
+- GitHub Actions run: [49727471427](https://github.com/MattTheBanana/automatic-ripping-machine/actions/runs/49727471427) — **success**.
+- `cargo fmt --all -- --check`: passed.
+- `cargo test --all-targets`: passed (14 library tests; 0 failures).
+- `cargo clippy --all-targets -- -D warnings`: passed.
+- CI used Ubuntu Linux. No physical optical drive, MakeMKV rip, audio rip, data image, transcode, target Docker container, or TrueNAS deployment has been exercised yet.
+
+This validates the current software foundation only. It does not establish parity with the Python ARM application or production safety.
+
 ## Goal
 
 Create a safe, maintainable Rust rewrite of the complete Automatic Ripping Machine (ARM),
@@ -97,7 +108,8 @@ New isolated crate: `rust/arm-rs`.
 
 ### P0 — Build and validate the foundation
 
-- Run the Rust CI workflow and fix compile, formatting, lint, and unit-test failures.
+- Keep Rust CI green as modules are added; formatting, 14 unit tests, and strict Clippy
+  currently pass on the revision recorded above.
 - Build on the actual target container/base image and verify required glibc/OpenSSL/CA
   assumptions and architecture support.
 - Exercise the ioctl against passed-through optical hardware; test open/closed/no-disc,
