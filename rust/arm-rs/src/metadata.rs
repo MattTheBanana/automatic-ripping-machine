@@ -35,22 +35,28 @@ fn range_regex() -> &'static Regex {
     })
 }
 
+/// Parse conservative season/disc/episode markers from a disc label.
+///
+/// Underscores are common separators in volume labels (for example
+/// SHOW_S02E03-E05_DISC02), but are word characters to regular expressions.
+/// Normalize them before applying word-boundary-aware expressions.
 pub fn parse_disc_label(label: &str) -> DiscMetadata {
+    let normalized = label.replace('_', " ");
     let mut metadata = DiscMetadata::default();
 
     metadata.season = season_regex()
-        .captures(label)
+        .captures(&normalized)
         .and_then(|captures| captures.get(1))
         .and_then(|value| value.as_str().parse().ok())
         .filter(|value| *value > 0 && *value <= 99);
 
     metadata.disc = disc_regex()
-        .captures(label)
+        .captures(&normalized)
         .and_then(|captures| captures.get(1))
         .and_then(|value| value.as_str().parse().ok())
         .filter(|value| *value > 0 && *value <= 99);
 
-    if let Some(captures) = range_regex().captures(label) {
+    if let Some(captures) = range_regex().captures(&normalized) {
         metadata.episode_start = captures.get(1).and_then(|m| m.as_str().parse().ok());
         metadata.episode_end = captures.get(2).and_then(|m| m.as_str().parse().ok());
         if metadata
@@ -105,6 +111,13 @@ mod tests {
         assert_eq!(parsed.disc, Some(2));
         assert_eq!(parsed.episode_start, Some(3));
         assert_eq!(parsed.episode_end, Some(5));
+    }
+
+    #[test]
+    fn parses_space_separated_single_disc_marker() {
+        let parsed = parse_disc_label("Some Show Season 1 Disc 2");
+        assert_eq!(parsed.season, Some(1));
+        assert_eq!(parsed.disc, Some(2));
     }
 
     #[test]
