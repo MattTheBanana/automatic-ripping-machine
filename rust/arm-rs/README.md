@@ -20,6 +20,10 @@ environment. This currently invokes MakeMKV for DVD/Blu-ray, abcde for audio CD,
 or dd for data discs. Output is retained under `RAW_PATH/arm-rs-job-<id>`;
 transcoding, media organization and raw-file cleanup are deliberately not run.
 
+A typed MakeMKV robot-output parser is available in `src/makemkv.rs` for drive, disc,
+title, stream, progress and message records. The current rip worker does not yet use
+these records to drive title selection or UI progress.
+
 The HTTP preview is read-only and exposes:
 
 - `GET /` — simple dashboard

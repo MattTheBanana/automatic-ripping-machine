@@ -79,10 +79,18 @@ New isolated crate: `rust/arm-rs`.
    - Includes basic season/disc/episode-range parsing and safe path-component sanitization.
    - This is not full parity with `arm/media_metadata.py`.
 
-7. Tests and automation:
+7. MakeMKV robot protocol foundation:
+   - `rust/arm-rs/src/makemkv.rs` parses DRV, CINFO, TINFO, SINFO, TCOUNT, PRGV,
+     PRGC, PRGT, and MSG records into typed Rust values using a CSV-aware parser.
+   - Quoted values containing commas are preserved; fixture-style unit tests cover drive,
+     disc/title/stream metadata, progress and message records.
+   - Parser output is not yet wired into the rip worker's live progress/title inventory.
+
+8. Tests and automation:
    - Unit tests cover config deserialization/defaults, Linux tray status mapping,
-     optical device path filtering, disc-label parsing, safe path sanitization,
-     rip-plan argument composition, and isolated SQLite job persistence.
+     optical device path filtering, disc-label parsing (including underscore separators),
+     safe path sanitization, MakeMKV robot records, rip-plan argument composition,
+     and isolated SQLite job persistence.
    - `.github/workflows/rust-rewrite.yml` checks formatting, tests, and Clippy for this branch.
 
 ## What is still required — do not call the rewrite complete
@@ -100,7 +108,7 @@ New isolated crate: `rust/arm-rs`.
 
 ### P1 — Complete the ripping engine
 
-- Port MakeMKV robot output parser (DRV/CINFO/TINFO/SINFO/PRGV/PRGC/PRGT/MSG),
+- Connect the new MakeMKV robot parser to live command output, persisted progress,
   disc inventory, title metadata, stream/track selection, playlist/segment maps,
   incremental ripping, duplicate checks, special features, double features, and
   MakeMKV concurrency limits.

@@ -5,6 +5,7 @@
 
 pub mod config;
 pub mod drive;
+pub mod makemkv;
 pub mod metadata;
 pub mod process;
 pub mod ripper;
