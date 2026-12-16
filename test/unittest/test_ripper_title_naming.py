@@ -250,8 +250,9 @@ class TestFailureNotificationFormatting(unittest.TestCase):
 
 
 class TestCancelledJobCleanup(unittest.TestCase):
-    def test_cancelled_read_releases_job_without_toggling_tray(self):
+    def test_cancelled_read_leaves_an_already_open_tray_untouched(self):
         drive = SimpleNamespace(
+            open=True,
             release_current_job=unittest.mock.Mock(),
             tray_status=unittest.mock.Mock(),
             eject=unittest.mock.Mock(),
@@ -264,8 +265,9 @@ class TestCancelledJobCleanup(unittest.TestCase):
         )
         Job.eject(job)
         drive.release_current_job.assert_called_once_with()
-        drive.tray_status.assert_not_called()
+        drive.tray_status.assert_called_once_with()
         drive.eject.assert_not_called()
+        self.assertTrue(job.ejected)
 
 
 class TestDuplicateRunGuard(unittest.TestCase):

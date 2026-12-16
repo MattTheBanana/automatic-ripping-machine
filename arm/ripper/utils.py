@@ -1116,6 +1116,11 @@ def database_updater(args, job, wait_time=90):
             db.session.commit()
             logging.debug("Successfully updated job %s in the database", job.job_id)
             return True
+        except RipperException:
+            # Signal-driven cancellations must reach the ripper's top-level handler
+            # unchanged rather than being mistaken for database failures.
+            db.session.rollback()
+            raise
         except Exception as error:
             db.session.rollback()
             if "locked" in str(error).lower():
@@ -1145,6 +1150,11 @@ def database_adder(obj_class):
             db.session.commit()
             logging.debug("Successfully wrote %s to the database", type(obj_class).__name__)
             return True
+        except RipperException:
+            # Preserve a cancellation raised during commit so finalization can eject
+            # the drive and report the original cancellation reason.
+            db.session.rollback()
+            raise
         except Exception as error:
             db.session.rollback()
             if "locked" in str(error).lower():

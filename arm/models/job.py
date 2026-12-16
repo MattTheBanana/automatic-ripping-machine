@@ -322,15 +322,9 @@ class Job(db.Model):
             logging.warning("No drive was backpopulated with this job!")
             return
 
-        if getattr(self, "_arm_abort_reason", None):
-            # The user may have already closed the tray while the reader was shutting
-            # down. Leave its current state alone during cancellation cleanup.
-            logging.info("Leaving tray state unchanged after cancelled read on %s", self.devpath)
-            self.drive.release_current_job()
-            return
-
-        # A user may have opened the tray to cancel a read. Do not toggle it closed
-        # during failure cleanup; just release the terminal job's drive association.
+        # A user may have opened the tray to cancel a read. Leave it untouched if
+        # it is still open; if it has since closed, honour AUTO_EJECT during terminal
+        # cleanup just as we do for other failed jobs.
         try:
             self.drive.tray_status()
         except OSError:
