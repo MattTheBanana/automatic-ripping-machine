@@ -62,7 +62,13 @@ pub fn build_raw_rip_plan(
             CommandSpec::new("makemkvcon", args)
         }
         DiscKind::AudioCd => {
-            let mut args = vec!["-N".into(), "-d".into(), device.into(), "-o".into(), "flac".into()];
+            let mut args = vec![
+                "-N".into(),
+                "-d".into(),
+                device.into(),
+                "-o".into(),
+                "flac".into(),
+            ];
             if Path::new(&config.abcde_config_file).is_file() {
                 args.push("-c".into());
                 args.push(config.abcde_config_file.clone());
@@ -132,15 +138,24 @@ impl RipService {
             .disc_kind
             .context("disc type could not be identified; no job was started")?;
 
-        let job_id = self.store.create_job(device, &format!("{disc_kind:?}").to_lowercase()).await?;
+        let job_id = self
+            .store
+            .create_job(device, &format!("{disc_kind:?}").to_lowercase())
+            .await?;
         let output_dir = PathBuf::from(&self.config.raw_path).join(format!("arm-rs-job-{job_id}"));
         if let Err(error) = tokio::fs::create_dir_all(&output_dir).await {
-            self.store.update_status(job_id, "failed", Some(&error.to_string())).await?;
+            self.store
+                .update_status(job_id, "failed", Some(&error.to_string()))
+                .await?;
             return Err(error).with_context(|| format!("creating {}", output_dir.display()));
         }
-        self.store.set_output_dir(job_id, &output_dir.to_string_lossy()).await?;
+        self.store
+            .set_output_dir(job_id, &output_dir.to_string_lossy())
+            .await?;
         self.store.update_status(job_id, "ripping", None).await?;
-        self.store.add_event(job_id, "raw_rip_started", Some(device)).await?;
+        self.store
+            .add_event(job_id, "raw_rip_started", Some(device))
+            .await?;
 
         let plan = build_raw_rip_plan(device, disc_kind, &output_dir, &self.config)?;
         let cancellation = CancellationToken::new();
@@ -196,10 +211,18 @@ impl RipService {
         match command_result {
             Ok(_) => {
                 self.store.update_status(job_id, "raw_ripped", None).await?;
-                self.store.add_event(job_id, "raw_rip_finished", Some(&output_dir.to_string_lossy())).await?;
-                if self.config.auto_eject && drive::tray_status(Path::new(device)) != TrayStatus::Open {
+                self.store
+                    .add_event(
+                        job_id,
+                        "raw_rip_finished",
+                        Some(&output_dir.to_string_lossy()),
+                    )
+                    .await?;
+                if self.config.auto_eject
+                    && drive::tray_status(Path::new(device)) != TrayStatus::Open
+                {
                     if let Err(error) = drive::eject(Path::new(device)) {
-                        tracing::warn!(device, %error, "raw extraction completed but auto-eject failed");
+                        tracing::warn!(device = %device, %error, "raw extraction completed but auto-eject failed");
                     }
                 }
                 tracing::info!(job_id, output = %output_dir.display(), "raw extraction finished; files preserved");
@@ -210,12 +233,18 @@ impl RipService {
                     .lock()
                     .ok()
                     .and_then(|value| value.clone());
-                let status = if cancellation.is_cancelled() { "cancelled" } else { "failed" };
+                let status = if cancellation.is_cancelled() {
+                    "cancelled"
+                } else {
+                    "failed"
+                };
                 let detail = reason.as_deref().unwrap_or_else(|| {
                     // This static fallback avoids retaining a large or sensitive command output.
                     "external ripper command failed or was cancelled"
                 });
-                self.store.update_status(job_id, status, Some(detail)).await?;
+                self.store
+                    .update_status(job_id, status, Some(detail))
+                    .await?;
                 self.store.add_event(job_id, status, Some(detail)).await?;
                 Err(error)
             }
@@ -252,6 +281,10 @@ mod tests {
         )
         .expect("plan");
         assert_eq!(plan.command.program, "dd");
-        assert!(plan.command.args.iter().any(|arg| arg == "of=/tmp/output/disc.iso"));
+        assert!(plan
+            .command
+            .args
+            .iter()
+            .any(|arg| arg == "of=/tmp/output/disc.iso"));
     }
 }

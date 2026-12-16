@@ -15,12 +15,16 @@ pub struct DiscMetadata {
 
 fn season_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"(?i)\bS(?:eason)?\s*0*(\d{1,2})\b").expect("valid season regex"))
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)\bS(?:eason)?\s*0*(\d{1,2})\b").expect("valid season regex")
+    })
 }
 
 fn disc_regex() -> &'static Regex {
     static REGEX: OnceLock<Regex> = OnceLock::new();
-    REGEX.get_or_init(|| Regex::new(r"(?i)\b(?:disc|disk|D)\s*#?\s*0*(\d{1,2})\b").expect("valid disc regex"))
+    REGEX.get_or_init(|| {
+        Regex::new(r"(?i)\b(?:disc|disk|D)\s*#?\s*0*(\d{1,2})\b").expect("valid disc regex")
+    })
 }
 
 fn range_regex() -> &'static Regex {
@@ -49,7 +53,11 @@ pub fn parse_disc_label(label: &str) -> DiscMetadata {
     if let Some(captures) = range_regex().captures(label) {
         metadata.episode_start = captures.get(1).and_then(|m| m.as_str().parse().ok());
         metadata.episode_end = captures.get(2).and_then(|m| m.as_str().parse().ok());
-        if metadata.episode_start.zip(metadata.episode_end).is_some_and(|(start, end)| end < start) {
+        if metadata
+            .episode_start
+            .zip(metadata.episode_end)
+            .is_some_and(|(start, end)| end < start)
+        {
             metadata.episode_start = None;
             metadata.episode_end = None;
         }
@@ -64,7 +72,12 @@ pub fn sanitize_component(input: &str) -> String {
     let mut output = normalized
         .chars()
         .map(|character| {
-            if character.is_control() || matches!(character, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            if character.is_control()
+                || matches!(
+                    character,
+                    '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+                )
+            {
                 ' '
             } else {
                 character

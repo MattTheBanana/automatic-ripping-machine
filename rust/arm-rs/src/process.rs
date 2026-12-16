@@ -41,7 +41,10 @@ where
 
 /// Run an external ARM tool without a shell. On Unix a dedicated process group is
 /// created so a tray-open cancellation terminates the tool and its descendants.
-pub async fn run_command(spec: CommandSpec, cancellation: CancellationToken) -> Result<CommandResult> {
+pub async fn run_command(
+    spec: CommandSpec,
+    cancellation: CancellationToken,
+) -> Result<CommandResult> {
     if spec.program.trim().is_empty() {
         anyhow::bail!("refusing to run an empty command");
     }
@@ -69,12 +72,14 @@ pub async fn run_command(spec: CommandSpec, cancellation: CancellationToken) -> 
         .with_context(|| format!("starting external command {}", spec.program))?;
     let process_id = child.id();
 
-    let stdout_task = child.stdout.take().map(|pipe| {
-        tokio::spawn(forward_output(pipe, "stdout"))
-    });
-    let stderr_task = child.stderr.take().map(|pipe| {
-        tokio::spawn(forward_output(pipe, "stderr"))
-    });
+    let stdout_task = child
+        .stdout
+        .take()
+        .map(|pipe| tokio::spawn(forward_output(pipe, "stdout")));
+    let stderr_task = child
+        .stderr
+        .take()
+        .map(|pipe| tokio::spawn(forward_output(pipe, "stderr")));
 
     let status = tokio::select! {
         status = child.wait() => status.context("waiting for external command")?,
@@ -111,7 +116,9 @@ pub async fn run_command(spec: CommandSpec, cancellation: CancellationToken) -> 
         anyhow::bail!(
             "command {} exited with status {}",
             spec.program,
-            status.code().map_or_else(|| "signal".into(), |code| code.to_string())
+            status
+                .code()
+                .map_or_else(|| "signal".into(), |code| code.to_string())
         );
     }
 

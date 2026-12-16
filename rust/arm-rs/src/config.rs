@@ -80,7 +80,8 @@ impl Default for ArmConfig {
 impl ArmConfig {
     /// Load the standard ARM YAML file, or a repository-local setup file for development.
     pub fn load(explicit_path: Option<PathBuf>) -> Result<Self> {
-        let configured_path = explicit_path.or_else(|| env::var_os("ARM_CONFIG_FILE").map(PathBuf::from));
+        let configured_path =
+            explicit_path.or_else(|| env::var_os("ARM_CONFIG_FILE").map(PathBuf::from));
 
         let path = if let Some(path) = configured_path {
             if !path.is_file() {

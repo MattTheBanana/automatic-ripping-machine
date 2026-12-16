@@ -4,13 +4,17 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 
 use arm_rs::config::ArmConfig;
-use arm_rs::drive::{scan_drives, DiscKind, DriveInfo};
+use arm_rs::drive::{scan_drives, DriveInfo};
 use arm_rs::ripper::{build_raw_rip_plan, RipService};
 use arm_rs::server;
 use arm_rs::store::Store;
 
 #[derive(Debug, Parser)]
-#[command(name = "arm-rs", version, about = "Experimental Rust runtime for Automatic Ripping Machine")]
+#[command(
+    name = "arm-rs",
+    version,
+    about = "Experimental Rust runtime for Automatic Ripping Machine"
+)]
 struct Cli {
     /// Read the existing ARM YAML configuration file.
     #[arg(long, global = true, env = "ARM_CONFIG_FILE")]

@@ -97,9 +97,18 @@ impl DriveInfo {
             tray,
             media_present,
             disc_kind,
-            label: properties.get("ID_FS_LABEL").cloned().filter(|s| !s.is_empty()),
-            manufacturer: properties.get("ID_VENDOR").cloned().filter(|s| !s.is_empty()),
-            model: properties.get("ID_MODEL").cloned().filter(|s| !s.is_empty()),
+            label: properties
+                .get("ID_FS_LABEL")
+                .cloned()
+                .filter(|s| !s.is_empty()),
+            manufacturer: properties
+                .get("ID_VENDOR")
+                .cloned()
+                .filter(|s| !s.is_empty()),
+            model: properties
+                .get("ID_MODEL")
+                .cloned()
+                .filter(|s| !s.is_empty()),
             connection: properties.get("ID_BUS").cloned().filter(|s| !s.is_empty()),
             can_read_cd: property_true("ID_CDROM_CD"),
             can_read_dvd: property_true("ID_CDROM_DVD"),
